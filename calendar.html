@@ -551,53 +551,6 @@
         pointer-events: none;
         z-index: 50;
         border-radius: var(--radius);
-        overflow: visible;
-        box-sizing: border-box;
-      }
-
-      .drag-time-badge {
-        position: absolute;
-        left: -1px;
-        right: -1px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        pointer-events: none;
-        z-index: 52;
-      }
-
-      .drag-time-badge.top {
-        top: -10px;
-      }
-
-      .drag-time-badge.bottom {
-        bottom: -10px;
-      }
-
-      .drag-time-badge::before {
-        content: "";
-        position: absolute;
-        left: 0;
-        right: 0;
-        top: 50%;
-        height: 1.5px;
-        border-top: 1.5px dashed #0a84ff;
-        z-index: 1;
-      }
-
-      .drag-time-badge span {
-        position: relative;
-        z-index: 2;
-        background: #0a84ff;
-        color: #ffffff;
-        font-size: 10px;
-        font-weight: 700;
-        font-family: inherit;
-        padding: 1px 6px;
-        border-radius: 4px;
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-        letter-spacing: 0.3px;
-        line-height: 14px;
       }
 
       input[type="date"] {
@@ -1104,17 +1057,6 @@
                   ghost.className = "drag-ghost";
                   ghost.style.top = segTop + "px";
                   ghost.style.height = segHeight + "px";
-
-                  const sH = String(segStart.getHours()).padStart(2, '0');
-                  const sM = String(segStart.getMinutes()).padStart(2, '0');
-                  const isMidnightEnd = segEnd.getTime() === colEnd.getTime();
-                  const eH = isMidnightEnd ? "24" : String(segEnd.getHours()).padStart(2, '0');
-                  const eM = isMidnightEnd ? "00" : String(segEnd.getMinutes()).padStart(2, '0');
-
-                  ghost.innerHTML = `
-                    <div class="drag-time-badge top"><span>${sH}:${sM}</span></div>
-                    <div class="drag-time-badge bottom"><span>${eH}:${eM}</span></div>
-                  `;
                   col.appendChild(ghost);
                 }
               }
@@ -1321,11 +1263,7 @@
                 if (!window.dropPlaceholder) {
                   window.dropPlaceholder = document.createElement("div");
                   window.dropPlaceholder.className = "drag-ghost";
-                  window.dropPlaceholder.innerHTML = `
-                    <div class="drag-time-badge top"><span class="drag-ghost-start-time"></span></div>
-                    <div class="drag-ghost-title" style="padding: 10px 8px 6px; color: white; font-weight: 600; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,0.8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"></div>
-                    <div class="drag-time-badge bottom"><span class="drag-ghost-end-time"></span></div>
-                  `;
+                  window.dropPlaceholder.innerHTML = '<div class="drag-ghost-title" style="padding: 6px 8px; color: white; font-weight: 600; font-size: 13px; text-shadow: 0 1px 2px rgba(0,0,0,0.8);"></div>';
                 }
 
                 if (window.dropPlaceholder.parentElement !== col) {
@@ -1334,25 +1272,14 @@
 
                 const sH = String(startH).padStart(2, '0');
                 const sM = String(startM).padStart(2, '0');
-
                 const currentStartDt = new Date(col.dataset.date + "T" + sH + ":" + sM + ":00");
                 const currentEndDt = new Date(currentStartDt.getTime() + durationMs);
                 const eH = String(currentEndDt.getHours()).padStart(2, '0');
                 const eM = String(currentEndDt.getMinutes()).padStart(2, '0');
 
-                const startTimeEl = window.dropPlaceholder.querySelector('.drag-ghost-start-time');
-                if (startTimeEl) {
-                  startTimeEl.innerText = `${sH}:${sM}`;
-                }
-
-                const endTimeEl = window.dropPlaceholder.querySelector('.drag-ghost-end-time');
-                if (endTimeEl) {
-                  endTimeEl.innerText = `${eH}:${eM}`;
-                }
-
                 const titleEl = window.dropPlaceholder.querySelector('.drag-ghost-title');
                 if (titleEl) {
-                  titleEl.innerText = ev.title || 'Task';
+                  titleEl.innerHTML = `${sH}:${sM} - ${eH}:${eM} · ${escapeHtml(ev.title || 'Task')}`;
                 }
 
                 window.dropPlaceholder.style.top = snappedTop + "px";
