@@ -547,8 +547,7 @@
         left: 4px;
         right: 4px;
         background: rgba(10, 132, 255, 0.30);
-        border-left: 1.5px dashed var(--btn-primary);
-        border-right: 1.5px dashed var(--btn-primary);
+        border: 1.5px dashed var(--btn-primary);
         pointer-events: none;
         z-index: 50;
         border-radius: var(--radius);
@@ -567,21 +566,11 @@
       }
 
       .drag-time-badge.top {
-        top: -9px;
+        top: -8px;
       }
 
       .drag-time-badge.bottom {
-        bottom: -9px;
-      }
-
-      .drag-time-badge::before {
-        content: "";
-        position: absolute;
-        left: 0;
-        right: 0;
-        top: 50%;
-        border-top: 1.5px dashed var(--btn-primary);
-        z-index: 1;
+        bottom: -8px;
       }
 
       .drag-time-badge span {
@@ -594,7 +583,7 @@
         font-weight: 700;
         padding: 0px 5px;
         border-radius: 4px;
-        line-height: 15px;
+        line-height: 14px;
         white-space: nowrap;
       }
 
