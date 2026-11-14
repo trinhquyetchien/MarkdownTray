@@ -551,6 +551,8 @@
         pointer-events: none;
         z-index: 50;
         border-radius: var(--radius);
+        overflow: hidden;
+        box-sizing: border-box;
       }
 
       input[type="date"] {
@@ -1057,6 +1059,15 @@
                   ghost.className = "drag-ghost";
                   ghost.style.top = segTop + "px";
                   ghost.style.height = segHeight + "px";
+
+                  const sH = String(segStart.getHours()).padStart(2, '0');
+                  const sM = String(segStart.getMinutes()).padStart(2, '0');
+                  const isMidnight = segEnd.getTime() === colEnd.getTime();
+                  const eH = isMidnight ? "24" : String(segEnd.getHours()).padStart(2, '0');
+                  const eM = isMidnight ? "00" : String(segEnd.getMinutes()).padStart(2, '0');
+
+                  ghost.innerHTML = `<div style="padding: 4px 6px; font-size: 11px; font-weight: 600; color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,0.8); line-height: 1.2; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${sH}:${sM} - ${eH}:${eM} · (New Event)</div>`;
+
                   col.appendChild(ghost);
                 }
               }
