@@ -687,7 +687,7 @@
         </div>
 
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-          <label style="margin-bottom: 0;">Repeat Until</label>
+          <label style="margin-bottom: 0;">Repeat Until (date not included)</label>
           <button type="button" onclick="clearRepeatUntilDate()" style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 11px; padding: 0 4px; text-decoration: underline;">Clear</button>
         </div>
         <input type="date" id="ev-until-date" placeholder="Forever" />
@@ -745,6 +745,27 @@
         if (endEl && (!endEl.value || endEl.value < val)) {
           endEl.value = val;
         }
+      }
+
+      // Repeat Until is an exclusive boundary: no occurrence is shown on
+      // this date or after it. Keep the value as an ISO date-only string so
+      // comparisons are not affected by timezone conversions.
+      function getRepeatUntilDate(repeatDays) {
+        if (!repeatDays || repeatDays.length === 0) return undefined;
+
+        const value = document.getElementById("ev-until-date")?.value || "";
+        return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+      }
+
+      function isRecurringOccurrenceAllowed(ev, dateStr) {
+        if (!ev || !dateStr || !ev.start) return false;
+
+        const anchorDate = ev.start.substring(0, 10);
+        if (dateStr < anchorDate) return false;
+        if (ev.exceptionDates && ev.exceptionDates.includes(dateStr)) return false;
+
+        // The selected end date is deliberately not included.
+        return !ev.untilDate || dateStr < ev.untilDate;
       }
 
       function formatTimeInput(el) {
@@ -1457,7 +1478,7 @@
                  const d = new Date(startOfWeek);
                  d.setDate(d.getDate() + i);
                  const currentDStr = formatDateYMD(d);
-                 if (ev.repeatDays.includes(d.getDay()) && d.getTime() >= anchorDate.getTime() && !(ev.exceptionDates && ev.exceptionDates.includes(currentDStr)) && (!ev.untilDate || currentDStr < ev.untilDate)) {
+                 if (ev.repeatDays.includes(d.getDay()) && isRecurringOccurrenceAllowed(ev, currentDStr)) {
                     const origStart = new Date(ev.start);
                     const origEnd = new Date(ev.end);
                     const durationMs = origEnd.getTime() - origStart.getTime();
@@ -2251,7 +2272,7 @@
 
         const checkboxes = document.querySelectorAll('#ev-repeat input[type="checkbox"]:checked');
         const repeatDays = Array.from(checkboxes).map(cb => parseInt(cb.value));
-        const untilDate = repeatDays.length > 0 ? (document.getElementById("ev-until-date").value || undefined) : undefined;
+        const untilDate = getRepeatUntilDate(repeatDays);
 
         let startDate = new Date(dateStr + "T" + startTime + ":00");
         let endDate = new Date(endDateStr + "T" + endTime + ":00");
@@ -2329,7 +2350,7 @@
 
         const checkboxes = document.querySelectorAll('#ev-repeat input[type="checkbox"]:checked');
         const repeatDays = Array.from(checkboxes).map(cb => parseInt(cb.value));
-        const untilDate = repeatDays.length > 0 ? (document.getElementById("ev-until-date").value || undefined) : undefined;
+        const untilDate = getRepeatUntilDate(repeatDays);
 
         let startDate = new Date(dateStr + "T" + startTime + ":00");
         let endDate = new Date(endDateStr + "T" + endTime + ":00");
