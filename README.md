@@ -35,6 +35,20 @@ Run the script directly from the terminal:
 python3 md_tray_app.py
 ```
 
+## Phone alarms
+
+Open a calendar item, enable **Phone alarm**, and set the number of minutes before
+the start (0 rings at the start). Save the item. Alarm settings are preserved when
+duplicating, moving, resizing, or editing recurring items.
+
+Sync the configured `calendar.json` to the calendar file selected in the Android
+app using your existing file sync (such as Syncthing). Open Markdown Tray on the
+phone after syncing to register the alarms; the calendar file observer also
+refreshes them while active. Allow notifications and exact alarms on the phone.
+This does not add a background sync service when the Android app is stopped.
+
+Run calendar alarm regression checks with `node tests/calendar_alarm.test.js`.
+
 ## Adding to Autostart
 
 If you want the app to start automatically when you log in, you can create a `.desktop` file in `~/.config/autostart/`.

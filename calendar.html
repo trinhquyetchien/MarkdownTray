@@ -259,9 +259,9 @@
       .event-note {
         font-size: 11px;
         opacity: 0.9;
-        white-space: nowrap;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
         overflow: hidden;
-        text-overflow: ellipsis;
       }
 
       .event-resizer {
@@ -674,6 +674,14 @@
             <input type="text" id="ev-end" placeholder="HH:MM" maxlength="5" oninput="formatTimeInput(this)" onblur="validateTimeInput(this)" />
           </div>
         </div>
+
+        <label style="display: flex; align-items: center; gap: 8px">
+          <input type="checkbox" id="ev-alarm-enabled" style="width: auto; margin: 0" />
+          Phone alarm
+        </label>
+        <label for="ev-alarm-lead">Minutes before start (0 = at start)</label>
+        <input type="number" id="ev-alarm-lead" min="0" max="1440" step="1" value="0" />
+        <p style="font-size: 11px; color: var(--text-muted)">Sync the calendar to your phone and open Markdown Tray to activate the alarm.</p>
 
         <label>Repeat Weekly</label>
         <div class="repeat-days" id="ev-repeat">
@@ -1623,7 +1631,7 @@
             }
 
             evDiv.innerHTML = `
-                    <div class="event-title">${escapeHtml(item.ev.title)}</div>
+                    <div class="event-title">${item.ev.alarmEnabled ? "🔔 " : ""}${escapeHtml(item.ev.title)}</div>
                     <div class="event-time">${timeStr}</div>
                     ${item.ev.note ? `<div class="event-note">${escapeHtml(item.ev.note)}</div>` : ""}
                     <button class="event-duplicate-btn" title="Duplicate task" type="button">
@@ -1779,6 +1787,8 @@
         document.getElementById("modal-title").innerText = "New Task";
         document.getElementById("ev-title").value = "";
         document.getElementById("ev-note").value = "";
+        document.getElementById("ev-alarm-enabled").checked = false;
+        document.getElementById("ev-alarm-lead").value = "0";
         document.getElementById("ev-color").value = "#0a84ff";
 
         const startDateStr = formatDateYMD(startDate);
@@ -1822,6 +1832,8 @@
         document.getElementById("modal-title").innerText = "Edit Task";
         document.getElementById("ev-title").value = ev.title;
         document.getElementById("ev-note").value = ev.note || "";
+        document.getElementById("ev-alarm-enabled").checked = !!ev.alarmEnabled;
+        document.getElementById("ev-alarm-lead").value = ev.alarmLeadMinutes || 0;
         document.getElementById("ev-color").value = ev.color || "#0a84ff";
 
         document.getElementById("ev-date").value = occurrenceDate;
@@ -1952,6 +1964,8 @@
               id: Date.now().toString(),
               title: newValues.title,
               note: newValues.note,
+              alarmEnabled: !!newValues.alarmEnabled,
+              alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
               color: newValues.color,
               start: newValues.start,
               end: newValues.end,
@@ -1963,6 +1977,8 @@
             if (occDate <= origAnchorDate && newValues.dateStr === origAnchorDate) {
               ev.title = newValues.title;
               ev.note = newValues.note;
+              ev.alarmEnabled = !!newValues.alarmEnabled;
+              ev.alarmLeadMinutes = newValues.alarmLeadMinutes || 0;
               ev.color = newValues.color;
               ev.start = newValues.start;
               ev.end = newValues.end;
@@ -1982,6 +1998,8 @@
                 id: Date.now().toString(),
                 title: newValues.title,
                 note: newValues.note,
+                alarmEnabled: !!newValues.alarmEnabled,
+                alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
                 color: newValues.color,
                 start: newValues.start,
                 end: newValues.end,
@@ -1994,6 +2012,8 @@
           } else if (mode === 3) {
             ev.title = newValues.title;
             ev.note = newValues.note;
+            ev.alarmEnabled = !!newValues.alarmEnabled;
+            ev.alarmLeadMinutes = newValues.alarmLeadMinutes || 0;
             ev.color = newValues.color;
             ev.repeatDays = newValues.repeatDays;
 
@@ -2053,6 +2073,8 @@
               id: Date.now().toString(),
               title: ev.title,
               note: ev.note || "",
+              alarmEnabled: !!ev.alarmEnabled,
+              alarmLeadMinutes: ev.alarmLeadMinutes || 0,
               color: ev.color || "#0a84ff",
               start: newStartStr,
               end: newEndStr,
@@ -2080,6 +2102,8 @@
                 id: Date.now().toString(),
                 title: ev.title,
                 note: ev.note || "",
+                alarmEnabled: !!ev.alarmEnabled,
+                alarmLeadMinutes: ev.alarmLeadMinutes || 0,
                 color: ev.color || "#0a84ff",
                 start: newStartStr,
                 end: newEndStr,
@@ -2116,6 +2140,8 @@
               id: Date.now().toString(),
               title: ev.title,
               note: ev.note || "",
+              alarmEnabled: !!ev.alarmEnabled,
+              alarmLeadMinutes: ev.alarmLeadMinutes || 0,
               color: ev.color || "#0a84ff",
               start: formatDateYMD(occStart) + "T" + ev.start.substring(11, 16) + ":00",
               end: occEndStr,
@@ -2140,6 +2166,8 @@
                 id: Date.now().toString(),
                 title: ev.title,
                 note: ev.note || "",
+                alarmEnabled: !!ev.alarmEnabled,
+                alarmLeadMinutes: ev.alarmLeadMinutes || 0,
                 color: ev.color || "#0a84ff",
                 start: formatDateYMD(occStart) + "T" + ev.start.substring(11, 16) + ":00",
                 end: occEndStr,
@@ -2161,6 +2189,8 @@
               id: Date.now().toString(),
               title: newValues.title,
               note: newValues.note,
+              alarmEnabled: !!newValues.alarmEnabled,
+              alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
               color: newValues.color,
               start: newValues.start,
               end: newValues.end,
@@ -2172,6 +2202,8 @@
               id: Date.now().toString(),
               title: newValues.title,
               note: newValues.note,
+              alarmEnabled: !!newValues.alarmEnabled,
+              alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
               color: newValues.color,
               start: newValues.start,
               end: newValues.end,
@@ -2190,6 +2222,8 @@
               id: Date.now().toString(),
               title: newValues.title,
               note: newValues.note,
+              alarmEnabled: !!newValues.alarmEnabled,
+              alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
               color: newValues.color,
               start: formatDateYMD(anchorStart) + "T" + String(anchorStart.getHours()).padStart(2, '0') + ":" + String(anchorStart.getMinutes()).padStart(2, '0') + ":00",
               end: formatDateYMD(anchorEnd) + "T" + String(anchorEnd.getHours()).padStart(2, '0') + ":" + String(anchorEnd.getMinutes()).padStart(2, '0') + ":00",
@@ -2234,6 +2268,8 @@
             newValues: {
               title: ev.title,
               note: ev.note || "",
+              alarmEnabled: !!ev.alarmEnabled,
+              alarmLeadMinutes: ev.alarmLeadMinutes || 0,
               color: ev.color || "#0a84ff",
               dateStr: occDate,
               startTime: startTime,
@@ -2248,6 +2284,8 @@
             id: Date.now().toString(),
             title: ev.title,
             note: ev.note || "",
+            alarmEnabled: !!ev.alarmEnabled,
+            alarmLeadMinutes: ev.alarmLeadMinutes || 0,
             color: ev.color || "#0a84ff",
             start: occStartStr,
             end: occEndStr,
@@ -2258,11 +2296,22 @@
         }
       }
 
+      function readAlarmSettings() {
+        const input = document.getElementById("ev-alarm-lead");
+        if (!input.reportValidity()) return null;
+        return {
+          alarmEnabled: document.getElementById("ev-alarm-enabled").checked,
+          alarmLeadMinutes: Number(input.value || 0)
+        };
+      }
+
       function duplicateModal() {
         if (!currentEventId) return;
 
         const title = document.getElementById("ev-title").value || "Untitled";
         const note = document.getElementById("ev-note").value;
+        const alarmSettings = readAlarmSettings();
+        if (!alarmSettings) return;
         const color = document.getElementById("ev-color").value;
 
         const dateStr = document.getElementById("ev-date").value || document.getElementById("ev-start").dataset.date || formatDateYMD(new Date());
@@ -2308,6 +2357,7 @@
             newValues: {
               title: title,
               note: note,
+              ...alarmSettings,
               color: color,
               dateStr: dateStr,
               endDateStr: endDateStr,
@@ -2326,6 +2376,7 @@
           id: Date.now().toString(),
           title: title,
           note: note,
+          ...alarmSettings,
           color: color,
           start: newStartStr,
           end: newEndStr,
@@ -2341,6 +2392,8 @@
       function saveModal() {
         const title = document.getElementById("ev-title").value || "Untitled";
         const note = document.getElementById("ev-note").value;
+        const alarmSettings = readAlarmSettings();
+        if (!alarmSettings) return;
         const color = document.getElementById("ev-color").value;
 
         const dateStr = document.getElementById("ev-date").value || document.getElementById("ev-start").dataset.date || formatDateYMD(new Date());
@@ -2373,6 +2426,7 @@
             id: Date.now().toString(),
             title: title,
             note: note,
+            ...alarmSettings,
             color: color,
             start: newStartStr,
             end: newEndStr,
@@ -2403,6 +2457,8 @@
           const origOccurrenceEndDate = originalEditingOccurrenceEndDate || originalEditingOccurrenceDate;
 
           const hasChanged = 
+            alarmSettings.alarmEnabled !== !!originalEditingEvent.alarmEnabled ||
+            alarmSettings.alarmLeadMinutes !== (originalEditingEvent.alarmLeadMinutes || 0) ||
             title !== originalEditingEvent.title ||
             (note || "") !== (originalEditingEvent.note || "") ||
             (color || "#0a84ff") !== (originalEditingEvent.color || "#0a84ff") ||
@@ -2427,6 +2483,7 @@
             newValues: {
               title: title,
               note: note,
+              ...alarmSettings,
               color: color,
               dateStr: dateStr,
               endDateStr: endDateStr,
@@ -2443,6 +2500,7 @@
 
         ev.title = title;
         ev.note = note;
+        Object.assign(ev, alarmSettings);
         ev.color = color;
         ev.start = newStartStr;
         ev.end = newEndStr;
