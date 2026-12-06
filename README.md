@@ -37,9 +37,8 @@ python3 md_tray_app.py
 
 ## Phone alarms
 
-Open a calendar item, enable **Phone alarm**, and set the number of minutes before
-the start (0 rings at the start). Save the item. Alarm settings are preserved when
-duplicating, moving, resizing, or editing recurring items.
+Open a calendar item and toggle **Phone alarm**, then save the item. Alarm settings
+are preserved when duplicating, moving, resizing, or editing recurring items.
 
 Sync the configured `calendar.json` to the calendar file selected in the Android
 app using your existing file sync (such as Syncthing). Open Markdown Tray on the

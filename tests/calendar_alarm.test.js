@@ -25,7 +25,7 @@ function setup() {
   const values = {
     'ev-title': 'Meeting', 'ev-note': 'First\nSecond', 'ev-color': '#0a84ff',
     'ev-date': '2026-12-07', 'ev-end-date': '2026-12-07',
-    'ev-start': '09:00', 'ev-end': '10:00', 'ev-alarm-lead': '15'
+    'ev-start': '09:00', 'ev-end': '10:00'
   };
   for (const [id, value] of Object.entries(values)) context.document.getElementById(id).value = value;
   context.document.getElementById('ev-alarm-enabled').checked = true;
@@ -37,11 +37,12 @@ test('create, edit, disable and duplicate phone alarms through the modal', () =>
   c.saveModal();
   const event = c.events[0];
   assert.equal(event.alarmEnabled, true);
-  assert.equal(event.alarmLeadMinutes, 15);
+  assert.equal(event.alarmLeadMinutes, 0);
   assert.equal(event.note, 'First\nSecond');
   c.currentEventId = event.id;
   c.duplicateModal();
-  assert.equal(c.events[1].alarmLeadMinutes, 15);
+  assert.equal(c.events[1].alarmEnabled, true);
+  assert.equal(c.events[1].alarmLeadMinutes, 0);
   c.document.getElementById('ev-alarm-enabled').checked = false;
   c.saveModal();
   assert.equal(event.alarmEnabled, false);
@@ -52,7 +53,7 @@ for (const action of ['edit', 'duplicate', 'drag', 'resize']) {
     test(`${action} recurring event, scope ${mode}, retains alarm`, () => {
       const c = setup();
       const event = { id: 'original', title: 'Meeting', start: '2026-12-01T09:00:00',
-        end: '2026-12-01T10:00:00', repeatDays: [1], alarmEnabled: true, alarmLeadMinutes: 15 };
+        end: '2026-12-01T10:00:00', repeatDays: [1], alarmEnabled: true, alarmLeadMinutes: 0 };
       c.events.push(event);
       c.pendingRecurringAction = {
         action, ev: event, occurrenceDate: '2026-12-07', targetDate: '2026-12-08',
@@ -63,7 +64,7 @@ for (const action of ['edit', 'duplicate', 'drag', 'resize']) {
       c.confirmRecurringChoice(mode);
       for (const result of c.events) {
         assert.equal(result.alarmEnabled, true);
-        assert.equal(result.alarmLeadMinutes, 15);
+        assert.equal(result.alarmLeadMinutes, 0);
       }
     });
   }
@@ -75,11 +76,4 @@ test('quick duplicate preserves alarm fields', () => {
     end: '2026-12-07T10:00:00', alarmEnabled: true, alarmLeadMinutes: 5 });
   assert.equal(c.events[0].alarmEnabled, true);
   assert.equal(c.events[0].alarmLeadMinutes, 5);
-});
-
-test('invalid lead time prevents saving', () => {
-  const c = setup();
-  c.document.getElementById('ev-alarm-lead').reportValidity = () => false;
-  c.saveModal();
-  assert.equal(c.events.length, 0);
 });

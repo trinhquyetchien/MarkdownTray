@@ -675,13 +675,10 @@
           </div>
         </div>
 
-        <label style="display: flex; align-items: center; gap: 8px">
+        <label style="display: flex; align-items: center; gap: 8px; margin-top: 12px">
           <input type="checkbox" id="ev-alarm-enabled" style="width: auto; margin: 0" />
           Phone alarm
         </label>
-        <label for="ev-alarm-lead">Minutes before start (0 = at start)</label>
-        <input type="number" id="ev-alarm-lead" min="0" max="1440" step="1" value="0" />
-        <p style="font-size: 11px; color: var(--text-muted)">Sync the calendar to your phone and open Markdown Tray to activate the alarm.</p>
 
         <label>Repeat Weekly</label>
         <div class="repeat-days" id="ev-repeat">
@@ -1788,7 +1785,6 @@
         document.getElementById("ev-title").value = "";
         document.getElementById("ev-note").value = "";
         document.getElementById("ev-alarm-enabled").checked = false;
-        document.getElementById("ev-alarm-lead").value = "0";
         document.getElementById("ev-color").value = "#0a84ff";
 
         const startDateStr = formatDateYMD(startDate);
@@ -1833,7 +1829,6 @@
         document.getElementById("ev-title").value = ev.title;
         document.getElementById("ev-note").value = ev.note || "";
         document.getElementById("ev-alarm-enabled").checked = !!ev.alarmEnabled;
-        document.getElementById("ev-alarm-lead").value = ev.alarmLeadMinutes || 0;
         document.getElementById("ev-color").value = ev.color || "#0a84ff";
 
         document.getElementById("ev-date").value = occurrenceDate;
@@ -2297,11 +2292,9 @@
       }
 
       function readAlarmSettings() {
-        const input = document.getElementById("ev-alarm-lead");
-        if (!input.reportValidity()) return null;
         return {
           alarmEnabled: document.getElementById("ev-alarm-enabled").checked,
-          alarmLeadMinutes: Number(input.value || 0)
+          alarmLeadMinutes: 0
         };
       }
 
@@ -2458,7 +2451,6 @@
 
           const hasChanged = 
             alarmSettings.alarmEnabled !== !!originalEditingEvent.alarmEnabled ||
-            alarmSettings.alarmLeadMinutes !== (originalEditingEvent.alarmLeadMinutes || 0) ||
             title !== originalEditingEvent.title ||
             (note || "") !== (originalEditingEvent.note || "") ||
             (color || "#0a84ff") !== (originalEditingEvent.color || "#0a84ff") ||
