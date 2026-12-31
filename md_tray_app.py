@@ -9,11 +9,383 @@ import json
 import datetime
 import glob
 import subprocess
+import tempfile
+import time
 
 gi.require_version('Gtk', '3.0')
 gi.require_version('WebKit2', '4.1')
 gi.require_version('AyatanaAppIndicator3', '0.1')
-from gi.repository import Gtk, WebKit2, GLib, AyatanaAppIndicator3, Pango
+from gi.repository import Gtk, Gio, WebKit2, GLib, AyatanaAppIndicator3, Pango
+
+DAILY_MD_DATE_RE = re.compile(r'^(\d{4}-\d{2}-\d{2})\.md$')
+TASK_LINE_RE = re.compile(r'^(\s*[-*]\s*)\[([ xX])\]\s+(.*)$')
+TIME_RANGE_RE = re.compile(r'\s*⏰\s*(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})')
+CALENDAR_MARKER_RE = re.compile(r'\s*<!--\s*calendar:([^\s>]+)\s*-->')
+DONE_TASK_COLOR = "#64748b"
+DEFAULT_TASK_COLOR = "#CAD77E"
+
+
+def _minutes_to_hhmm(minutes):
+    minutes = max(0, min(23 * 60 + 59, int(minutes)))
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _hhmm_to_minutes(hhmm):
+    parts = hhmm.split(":")
+    return int(parts[0]) * 60 + int(parts[1])
+
+
+def _slot_overlaps(start_m, end_m, occupied):
+    for o_start, o_end in occupied:
+        if start_m < o_end and end_m > o_start:
+            return True
+    return False
+
+
+def assign_default_time_slots(tasks):
+    """Assign sequential 1-hour slots starting at 00:00 to untimed tasks.
+
+    Explicitly timed tasks keep their exact times. Auto-assigned slots skip
+    intervals that overlap already-scheduled tasks (explicit or earlier auto).
+    """
+    occupied = []
+    for t in tasks:
+        if t.get("start_time") and t.get("end_time"):
+            s = _hhmm_to_minutes(t["start_time"])
+            e = _hhmm_to_minutes(t["end_time"])
+            if e <= s:
+                e = min(24 * 60, s + 60)
+            occupied.append((s, e))
+
+    cursor = 0
+    for t in tasks:
+        if t.get("start_time") and t.get("end_time"):
+            continue
+        assigned = False
+        while cursor + 60 <= 24 * 60:
+            if not _slot_overlaps(cursor, cursor + 60, occupied):
+                s, e = cursor, cursor + 60
+                t["start_time"] = _minutes_to_hhmm(s)
+                t["end_time"] = "23:59" if e == 24 * 60 else _minutes_to_hhmm(e)
+                t["auto_timed"] = True
+                occupied.append((s, e))
+                cursor = e
+                assigned = True
+                break
+            cursor += 60
+        if not assigned:
+            t["start_time"] = "23:00"
+            t["end_time"] = "23:59"
+            t["auto_timed"] = True
+    return tasks
+
+
+def parse_daily_markdown_text(date_str, text):
+    """Parse tasks from a YYYY-MM-DD.md file body into structured task dicts."""
+    lines = text.splitlines()
+    tasks = []
+    for idx, raw_line in enumerate(lines):
+        m = TASK_LINE_RE.match(raw_line)
+        if not m:
+            continue
+        checked = m.group(2).lower() == "x"
+        body = m.group(3)
+
+        marker_id = None
+        mm = CALENDAR_MARKER_RE.search(body)
+        if mm:
+            marker_id = mm.group(1)
+            body = CALENDAR_MARKER_RE.sub("", body)
+
+        start_time = None
+        end_time = None
+        tm = TIME_RANGE_RE.search(body)
+        if tm:
+            start_time = tm.group(1)
+            end_time = tm.group(2)
+            body = TIME_RANGE_RE.sub("", body)
+
+        title = body.strip()
+        if not title:
+            continue
+
+        tasks.append({
+            "line_index": idx,
+            "date": date_str,
+            "title": title,
+            "checked": checked,
+            "start_time": start_time,
+            "end_time": end_time,
+            "auto_timed": False,
+            "marker_id": marker_id,
+        })
+    return assign_default_time_slots(tasks)
+
+
+def format_daily_task_line(title, checked=False, start_time=None, end_time=None, marker_id=None):
+    box = "x" if checked else " "
+    parts = [f"- [{box}] {title.strip()}"]
+    if start_time and end_time:
+        parts.append(f"⏰ {start_time}-{end_time}")
+    if marker_id:
+        parts.append(f"<!-- calendar:{marker_id} -->")
+    return " ".join(parts)
+
+
+def is_recurring_occurrence_allowed_fn(ev, date_str):
+    ev_start = ev.get("start", "")
+    anchor_date = ev_start[:10]
+    if not anchor_date or date_str < anchor_date:
+        return False
+    if date_str in (ev.get("exceptionDates") or []):
+        return False
+    until_date = ev.get("untilDate")
+    return not until_date or date_str < until_date
+
+
+def event_occurs_on_date(ev, date_str):
+    ev_start = ev.get("start", "")
+    if not ev_start or len(ev_start) < 10:
+        return False
+    repeat_days = ev.get("repeatDays") or []
+    if repeat_days:
+        if not is_recurring_occurrence_allowed_fn(ev, date_str):
+            return False
+        d = datetime.date.fromisoformat(date_str)
+        js_weekday = (d.weekday() + 1) % 7
+        return js_weekday in repeat_days
+    return ev_start[:10] == date_str
+
+
+def sync_daily_dir_into_events(daily_dir, existing_events):
+    """Synchronize YYYY-MM-DD.md files into the calendar event list.
+
+    - Keeps recurring event definitions exclusively in JSON (no auto-created .md files).
+    - Preserves all existing reminder/alarm/metadata fields on matched events.
+    - Removes stale non-recurring `daily:<date>:*` entries whose .md file or task line
+      was removed.
+    - Returns `(updated_events, changed)`.
+    """
+    existing_events = list(existing_events or [])
+    by_id = {ev.get("id"): ev for ev in existing_events if ev.get("id")}
+
+    # Index non-recurring non-daily events by (date, title.lower()) to avoid duplicates
+    # when a user writes a matching task in Markdown.
+    existing_daily_by_date_title = {}
+    for ev in existing_events:
+        ev_id = str(ev.get("id", ""))
+        if ev_id.startswith("daily:") and ev.get("start"):
+            key = (ev["start"][:10], (ev.get("title") or "").strip().lower())
+            existing_daily_by_date_title[key] = ev
+
+    # Recurring templates are never modified by daily .md parsing
+    recurring_events = [ev for ev in existing_events if ev.get("repeatDays")]
+    non_daily_events = [
+        ev for ev in existing_events
+        if not ev.get("repeatDays") and not str(ev.get("id", "")).startswith("daily:")
+    ]
+    non_daily_by_id = {ev.get("id"): ev for ev in non_daily_events if ev.get("id")}
+
+    new_daily_events = []
+    seen_non_daily_ids = set()
+
+    if daily_dir and os.path.isdir(daily_dir):
+        for name in sorted(os.listdir(daily_dir)):
+            m = DAILY_MD_DATE_RE.match(name)
+            if not m:
+                continue
+            date_str = m.group(1)
+            filepath = os.path.join(daily_dir, name)
+            try:
+                with open(filepath, "r", encoding="utf-8") as f:
+                    text = f.read()
+            except Exception:
+                continue
+
+            tasks = parse_daily_markdown_text(date_str, text)
+            for t in tasks:
+                marker_id = t["marker_id"]
+                # If linked to a recurring template in JSON, do not duplicate as a separate daily event
+                if marker_id and marker_id in by_id and (by_id[marker_id].get("repeatDays") or []):
+                    continue
+
+                # If linked to an existing non-recurring JSON event, update it in place
+                if marker_id and marker_id in non_daily_by_id:
+                    target = dict(non_daily_by_id[marker_id])
+                    target["title"] = t["title"]
+                    target["start"] = f"{date_str}T{t['start_time']}:00"
+                    target["end"] = f"{date_str}T{t['end_time']}:00"
+                    target["completed"] = t["checked"]
+                    if t["checked"]:
+                        target["color"] = DONE_TASK_COLOR
+                    elif not target.get("color") or target.get("color") == DONE_TASK_COLOR:
+                        target["color"] = DEFAULT_TASK_COLOR
+                    non_daily_by_id[marker_id] = target
+                    seen_non_daily_ids.add(marker_id)
+                    continue
+
+                # Skip creating duplicate if a recurring event matches same date+title+time
+                title_lower = t["title"].strip().lower()
+                is_dup_of_recurring = any(
+                    event_occurs_on_date(rec, date_str)
+                    and (rec.get("title") or "").strip().lower() == title_lower
+                    for rec in recurring_events
+                )
+                if is_dup_of_recurring:
+                    continue
+
+                daily_id = marker_id or f"daily:{date_str}:{t['line_index']}"
+                prev = by_id.get(daily_id) or existing_daily_by_date_title.get((date_str, title_lower))
+                ev = dict(prev) if prev else {}
+                ev["id"] = daily_id
+                ev["title"] = t["title"]
+                ev.setdefault("note", marker_id or "")
+                ev["start"] = f"{date_str}T{t['start_time']}:00"
+                ev["end"] = f"{date_str}T{t['end_time']}:00"
+                ev["repeatDays"] = []
+                ev["completed"] = t["checked"]
+                ev["source"] = "markdown"
+                if t["checked"]:
+                    ev["color"] = DONE_TASK_COLOR
+                elif not ev.get("color") or ev.get("color") == DONE_TASK_COLOR:
+                    ev["color"] = DEFAULT_TASK_COLOR
+                ev.setdefault("alarmEnabled", False)
+                ev.setdefault("alarmLeadMinutes", 0)
+                new_daily_events.append(ev)
+
+    merged_non_daily = [non_daily_by_id.get(ev.get("id"), ev) for ev in non_daily_events]
+    updated = recurring_events + merged_non_daily + new_daily_events
+    changed = json.dumps(updated, sort_keys=True, ensure_ascii=False) != json.dumps(existing_events, sort_keys=True, ensure_ascii=False)
+    return updated, changed
+
+
+def sync_event_to_daily_markdown(daily_dir, old_ev, new_ev):
+    """Reflect a single non-recurring calendar edit/move/create/delete back to YYYY-MM-DD.md.
+
+    Does NOT create future Markdown files for recurring tasks.
+    Returns list of modified file paths.
+    """
+    modified = []
+    if not daily_dir:
+        return modified
+    if (new_ev and new_ev.get("repeatDays")) or (old_ev and old_ev.get("repeatDays")):
+        return modified
+
+    def _remove_from_date(date_str, target_ev):
+        path = os.path.join(daily_dir, f"{date_str}.md")
+        if not os.path.exists(path):
+            return False
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except Exception:
+            return False
+        ev_id = str(target_ev.get("id", ""))
+        title = (target_ev.get("title") or "").strip()
+        line_hint = None
+        if ev_id.startswith(f"daily:{date_str}:"):
+            try:
+                line_hint = int(ev_id.split(":")[-1])
+            except ValueError:
+                line_hint = None
+        removed = False
+        new_lines = []
+        for idx, raw in enumerate(lines):
+            if not removed:
+                m = TASK_LINE_RE.match(raw)
+                if m:
+                    body = m.group(3)
+                    mm = CALENDAR_MARKER_RE.search(body)
+                    body_no_marker = CALENDAR_MARKER_RE.sub("", body)
+                    body_title = TIME_RANGE_RE.sub("", body_no_marker).strip()
+                    if (mm and mm.group(1) == ev_id) or (line_hint is not None and idx == line_hint and body_title == title):
+                        removed = True
+                        continue
+            new_lines.append(raw)
+        if removed:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(new_lines) + ("\n" if new_lines else ""))
+            modified.append(path)
+        return removed
+
+    def _upsert_in_date(date_str, target_ev, prev_ev=None):
+        path = os.path.join(daily_dir, f"{date_str}.md")
+        ev_id = str(target_ev.get("id", ""))
+        # Only create/update .md if the file already exists OR this event originated from markdown
+        is_md_event = ev_id.startswith("daily:") or target_ev.get("source") == "markdown"
+        if not os.path.exists(path) and not is_md_event:
+            return False
+        os.makedirs(daily_dir, exist_ok=True)
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        else:
+            lines = [f"# {date_str}", ""]
+
+        start_time = (target_ev.get("start") or "")[11:16] or "00:00"
+        end_time = (target_ev.get("end") or "")[11:16] or "01:00"
+        checked = bool(target_ev.get("completed")) or target_ev.get("color") == DONE_TASK_COLOR
+        marker = ev_id if (ev_id and not ev_id.startswith("daily:")) else None
+        new_line = format_daily_task_line(target_ev.get("title", "Untitled"), checked, start_time, end_time, marker)
+
+        prev_title = ((prev_ev or target_ev).get("title") or "").strip()
+        line_hint = None
+        if ev_id.startswith(f"daily:{date_str}:"):
+            try:
+                line_hint = int(ev_id.split(":")[-1])
+            except ValueError:
+                line_hint = None
+
+        replaced = False
+        for idx, raw in enumerate(lines):
+            m = TASK_LINE_RE.match(raw)
+            if not m:
+                continue
+            body = m.group(3)
+            mm = CALENDAR_MARKER_RE.search(body)
+            body_no_marker = CALENDAR_MARKER_RE.sub("", body)
+            body_title = TIME_RANGE_RE.sub("", body_no_marker).strip()
+            if (mm and mm.group(1) == ev_id) or (line_hint is not None and idx == line_hint and body_title == prev_title):
+                lines[idx] = new_line
+                replaced = True
+                break
+        if not replaced:
+            if not is_md_event:
+                return False
+            lines.append(new_line)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        modified.append(path)
+        return True
+
+    old_date = (old_ev.get("start") or "")[:10] if old_ev else None
+    new_date = (new_ev.get("start") or "")[:10] if new_ev else None
+
+    if old_ev and not new_ev and old_date:
+        _remove_from_date(old_date, old_ev)
+    elif old_ev and new_ev:
+        if old_date and new_date and old_date != new_date:
+            removed = _remove_from_date(old_date, old_ev)
+            if removed or str(new_ev.get("id", "")).startswith("daily:") or new_ev.get("source") == "markdown":
+                _upsert_in_date(new_date, new_ev, prev_ev=old_ev)
+        elif new_date:
+            _upsert_in_date(new_date, new_ev, prev_ev=old_ev)
+    elif new_ev and new_date:
+        _upsert_in_date(new_date, new_ev)
+    return modified
+
+
+def is_notification_enabled(ev):
+    """Return True if a calendar event should trigger desktop notifications on Linux."""
+    rtype = str(ev.get("reminderType") or "").upper()
+    if rtype == "NONE":
+        return False
+    if rtype == "NOTIFICATION":
+        return True
+    if ev.get("notificationEnabled") is True:
+        return True
+    # Android-only ALARM events should not fire desktop notifications unless notificationEnabled is set
+    return False
 
 try:
     from markdown_it import MarkdownIt
@@ -352,21 +724,140 @@ class MarkdownTrayApp:
         self.config_file = os.path.join(self.config_dir, "config.json")
         self.calendar_file = os.path.join(self.config_dir, "calendar.json")
         self.calendar_events = []
+        self._file_monitors = []
+        self._sync_timeout_id = None
+        self._self_write_until = {}
+        self._last_calendar_mtime = None
         self.load_config()
-        self.load_calendar()
         self.ensure_directories()
+        self.load_calendar()
+        self.sync_markdown_to_calendar(save_if_changed=True)
             
         self.window = None
         self.calendar_window = None
+        self._cal_loaded = False
         self.md_parser = MarkdownIt("commonmark", {"html": True})
         self.current_filepath = self.get_today_filepath()
         self.setup_window_icons()
         self.menu = Gtk.Menu()
         self.setup_indicator()
+        self.setup_file_monitors()
         self.notified_events = set()
         GLib.timeout_add_seconds(60, self.check_alarms)
         # Check immediately at startup
         self.check_alarms()
+
+    def _mark_self_write(self, path):
+        if path:
+            self._self_write_until[os.path.abspath(path)] = time.monotonic() + 1.0
+
+    def _is_self_write(self, path):
+        if not path:
+            return False
+        abs_p = os.path.abspath(path)
+        until = self._self_write_until.get(abs_p, 0)
+        return time.monotonic() < until
+
+    def setup_file_monitors(self):
+        for mon in getattr(self, "_file_monitors", []):
+            try:
+                mon.cancel()
+            except Exception:
+                pass
+        self._file_monitors = []
+
+        watch_dirs = set()
+        if self.daily_dir and os.path.isdir(self.daily_dir):
+            watch_dirs.add(os.path.abspath(self.daily_dir))
+        if self.calendar_file:
+            cal_dir = os.path.dirname(os.path.abspath(self.calendar_file))
+            if cal_dir and os.path.isdir(cal_dir):
+                watch_dirs.add(cal_dir)
+        if self.deadline_file:
+            dl_dir = os.path.dirname(os.path.abspath(self.deadline_file))
+            if dl_dir and os.path.isdir(dl_dir):
+                watch_dirs.add(dl_dir)
+
+        for d in watch_dirs:
+            try:
+                gfile = Gio.File.new_for_path(d)
+                mon = gfile.monitor_directory(Gio.FileMonitorFlags.NONE, None)
+                mon.connect("changed", self.on_watched_file_changed)
+                self._file_monitors.append(mon)
+            except Exception as e:
+                print(f"Failed to watch directory {d}:", e)
+
+    def on_watched_file_changed(self, monitor, gfile, other_file, event_type):
+        if event_type not in (
+            Gio.FileMonitorEvent.CHANGED,
+            Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+            Gio.FileMonitorEvent.CREATED,
+            Gio.FileMonitorEvent.DELETED,
+            Gio.FileMonitorEvent.RENAMED,
+            Gio.FileMonitorEvent.MOVED_IN,
+            Gio.FileMonitorEvent.MOVED_OUT,
+        ):
+            return
+
+        paths = []
+        if gfile and gfile.get_path():
+            paths.append(os.path.abspath(gfile.get_path()))
+        if other_file and other_file.get_path():
+            paths.append(os.path.abspath(other_file.get_path()))
+
+        if not paths:
+            return
+        if all(self._is_self_write(p) for p in paths):
+            return
+
+        cal_abs = os.path.abspath(self.calendar_file) if self.calendar_file else None
+        daily_abs = os.path.abspath(self.daily_dir) if self.daily_dir else None
+        dl_abs = os.path.abspath(self.deadline_file) if self.deadline_file else None
+
+        relevant = False
+        for p in paths:
+            if cal_abs and p == cal_abs:
+                relevant = True
+            elif dl_abs and p == dl_abs:
+                relevant = True
+            elif daily_abs and os.path.dirname(p) == daily_abs and p.endswith(".md"):
+                relevant = True
+        if not relevant:
+            return
+
+        if self._sync_timeout_id is not None:
+            GLib.source_remove(self._sync_timeout_id)
+        self._sync_timeout_id = GLib.timeout_add(200, self._debounced_external_sync)
+
+    def _debounced_external_sync(self):
+        self._sync_timeout_id = None
+        try:
+            self.load_calendar()
+            self.sync_markdown_to_calendar(save_if_changed=True)
+            self.push_calendar_to_webview()
+            if self.window and self.window.get_visible():
+                self.update_webview()
+            if self.calendar_window and self.calendar_window.get_visible():
+                self.update_calendar_preview()
+            else:
+                self.build_menu()
+        except Exception as e:
+            print("Error during external file sync:", e)
+        return False
+
+    def sync_markdown_to_calendar(self, save_if_changed=True):
+        updated, changed = sync_daily_dir_into_events(self.daily_dir, self.calendar_events)
+        if changed:
+            self.calendar_events = updated
+            if save_if_changed:
+                self.save_calendar()
+        return changed
+
+    def push_calendar_to_webview(self):
+        if getattr(self, "calendar_window", None) and getattr(self, "cal_webview", None) and getattr(self, "_cal_loaded", False):
+            events_json = json.dumps(self.calendar_events, ensure_ascii=False)
+            js_safe_json = json.dumps(events_json)
+            self.cal_webview.run_javascript(f"loadData({js_safe_json});", None, None, None)
 
     def setup_window_icons(self):
         Gtk.Window.set_default_icon_name("md-tray-app")
@@ -383,14 +874,28 @@ class MarkdownTrayApp:
                     pass
 
     def check_alarms(self):
+        # Fallback reload if calendar.json changed externally without monitor event
+        try:
+            if self.calendar_file and os.path.exists(self.calendar_file):
+                mtime = os.path.getmtime(self.calendar_file)
+                if mtime != self._last_calendar_mtime:
+                    self.load_calendar()
+                    self.sync_markdown_to_calendar(save_if_changed=True)
+                    self.push_calendar_to_webview()
+        except Exception:
+            pass
+
         now = datetime.datetime.now()
         current_time_str = now.strftime("%H:%M")
         current_date_str = now.strftime("%Y-%m-%d")
         js_weekday = (now.weekday() + 1) % 7
 
         for ev in self.calendar_events:
+            if not is_notification_enabled(ev):
+                continue
             ev_start = ev.get("start", "")
-            if not ev_start: continue
+            if not ev_start:
+                continue
             
             ev_date = ev_start[:10]
             ev_time = ev_start[11:16]
@@ -409,7 +914,13 @@ class MarkdownTrayApp:
                 event_key = f"{ev_id}_{current_date_str}_{ev_time}"
                 if event_key not in self.notified_events:
                     self.notified_events.add(event_key)
-                    self.trigger_alarm(ev)
+                    count = int(ev.get("notificationCount") or 1)
+                    count = max(1, min(20, count))
+                    for i in range(count):
+                        if i == 0:
+                            self.trigger_alarm(ev)
+                        else:
+                            GLib.timeout_add_seconds(i * 10, lambda e=ev: (self.trigger_alarm(e), False)[1])
                     
         # Clean up old notified events daily (simple approach)
         if now.hour == 0 and now.minute == 0:
@@ -539,17 +1050,27 @@ class MarkdownTrayApp:
         if os.path.exists(self.calendar_file):
             try:
                 with open(self.calendar_file, "r", encoding="utf-8") as f:
-                    self.calendar_events = json.load(f)
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        self.calendar_events = data
+                self._last_calendar_mtime = os.path.getmtime(self.calendar_file)
             except Exception as e:
                 print("Error loading calendar:", e)
+        else:
+            self.calendar_events = []
+            self._last_calendar_mtime = None
 
     def save_calendar(self):
         cal_dir = os.path.dirname(self.calendar_file)
         if cal_dir and not os.path.exists(cal_dir):
             os.makedirs(cal_dir, exist_ok=True)
         try:
-            with open(self.calendar_file, "w", encoding="utf-8") as f:
-                json.dump(self.calendar_events, f, indent=2)
+            self._mark_self_write(self.calendar_file)
+            fd, tmp_path = tempfile.mkstemp(dir=cal_dir or ".", suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.calendar_events, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, self.calendar_file)
+            self._last_calendar_mtime = os.path.getmtime(self.calendar_file)
         except Exception as e:
             print("Error saving calendar:", e)
 
@@ -692,7 +1213,10 @@ class MarkdownTrayApp:
             
             self.ensure_directories()
             self.load_calendar()
+            self.sync_markdown_to_calendar(save_if_changed=True)
+            self.setup_file_monitors()
             self.save_config()
+            self.push_calendar_to_webview()
             if not os.path.exists(self.current_filepath):
                 self.current_filepath = self.get_today_filepath()
             self.build_menu()
@@ -972,6 +1496,10 @@ class MarkdownTrayApp:
                 self.calendar_window.hide()
                 return
             else:
+                self.load_calendar()
+                self.sync_markdown_to_calendar(save_if_changed=True)
+                self.push_calendar_to_webview()
+                self.update_calendar_preview()
                 self.calendar_window.present()
                 return
 
@@ -1026,9 +1554,8 @@ class MarkdownTrayApp:
             self.cal_webview.load_uri("file://" + cal_html_path)
         else:
             self.load_calendar()
-            events_json = json.dumps(self.calendar_events)
-            js_safe_json = json.dumps(events_json)
-            self.cal_webview.run_javascript(f"loadData({js_safe_json});", None, None, None)
+            self.sync_markdown_to_calendar(save_if_changed=True)
+            self.push_calendar_to_webview()
             
         self.update_calendar_preview()
         self.calendar_window.show_all()
@@ -1057,8 +1584,28 @@ class MarkdownTrayApp:
             data = msg.get("data")
             
             if action == "save_events":
-                self.calendar_events = data
+                old_events = list(self.calendar_events or [])
+                new_events = list(data or [])
+                old_by_id = {ev.get("id"): ev for ev in old_events if ev.get("id")}
+                new_by_id = {ev.get("id"): ev for ev in new_events if ev.get("id")}
+
+                # Sync non-recurring changes back to YYYY-MM-DD.md
+                for ev_id, old_ev in old_by_id.items():
+                    if ev_id not in new_by_id:
+                        for p in sync_event_to_daily_markdown(self.daily_dir, old_ev, None):
+                            self._mark_self_write(p)
+                for ev_id, new_ev in new_by_id.items():
+                    old_ev = old_by_id.get(ev_id)
+                    if old_ev is None or json.dumps(old_ev, sort_keys=True) != json.dumps(new_ev, sort_keys=True):
+                        for p in sync_event_to_daily_markdown(self.daily_dir, old_ev, new_ev):
+                            self._mark_self_write(p)
+
+                self.calendar_events = new_events
                 self.save_calendar()
+                if self.window and self.window.get_visible():
+                    self.update_webview()
+                if self.calendar_window and self.calendar_window.get_visible():
+                    self.update_calendar_preview()
         except Exception as e:
             print("Error parsing calendar message:", e)
 

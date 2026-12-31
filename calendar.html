@@ -746,13 +746,23 @@
           </div>
         </div>
 
-        <label class="alarm-toggle-row" for="ev-alarm-enabled">
-          <span class="alarm-toggle-label">Phone alarm</span>
-          <span class="toggle-switch">
-            <input type="checkbox" id="ev-alarm-enabled" />
-            <span class="toggle-slider"></span>
-          </span>
-        </label>
+        <div style="margin: 10px 0 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.03);">
+          <label style="margin-bottom: 8px;">Reminder</label>
+          <div style="display: flex; gap: 16px; align-items: center; margin-bottom: 6px;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; font-weight: 500;">
+              <input type="radio" name="ev-reminder-mode" id="ev-reminder-none" value="NONE" checked onchange="onReminderModeChange()" style="width: auto; margin: 0;" />
+              No Reminder
+            </label>
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; font-weight: 500;">
+              <input type="radio" name="ev-reminder-mode" id="ev-reminder-notification" value="NOTIFICATION" onchange="onReminderModeChange()" style="width: auto; margin: 0;" />
+              Notification
+            </label>
+          </div>
+          <div id="ev-notification-count-row" style="display: none; margin-top: 8px;">
+            <label for="ev-notification-count" style="margin-bottom: 4px; font-size: 12px;">Number of notifications</label>
+            <input type="number" id="ev-notification-count" min="1" max="20" value="1" style="max-width: 120px; margin-bottom: 0;" />
+          </div>
+        </div>
 
         <label>Repeat Weekly</label>
         <div class="repeat-days" id="ev-repeat">
@@ -1700,7 +1710,10 @@
                 evDiv.classList.add("small");
             }
 
-            const alarmIconHtml = item.ev.alarmEnabled
+            const hasNotification =
+              item.ev.notificationEnabled === true ||
+              String(item.ev.reminderType || "").toUpperCase() === "NOTIFICATION";
+            const alarmIconHtml = hasNotification
               ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -1px; margin-right: 4px; opacity: 0.85;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`
               : "";
             evDiv.innerHTML = `
@@ -1860,7 +1873,7 @@
         document.getElementById("modal-title").innerText = "New Task";
         document.getElementById("ev-title").value = "";
         document.getElementById("ev-note").value = "";
-        document.getElementById("ev-alarm-enabled").checked = false;
+        setReminderModeUI("NONE", 1);
         document.getElementById("ev-color").value = "#0a84ff";
 
         const startDateStr = formatDateYMD(startDate);
@@ -1903,7 +1916,8 @@
         document.getElementById("modal-title").innerText = "Edit Task";
         document.getElementById("ev-title").value = ev.title;
         document.getElementById("ev-note").value = ev.note || "";
-        document.getElementById("ev-alarm-enabled").checked = !!ev.alarmEnabled;
+        const evNotifOn = ev.notificationEnabled === true || String(ev.reminderType || "").toUpperCase() === "NOTIFICATION";
+        setReminderModeUI(evNotifOn ? "NOTIFICATION" : "NONE", ev.notificationCount || 1);
         document.getElementById("ev-color").value = ev.color || "#0a84ff";
 
         document.getElementById("ev-date").value = occurrenceDate;
@@ -2035,6 +2049,9 @@
               note: newValues.note,
               alarmEnabled: !!newValues.alarmEnabled,
               alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
+              reminderType: newValues.reminderType || ev.reminderType,
+              notificationEnabled: !!newValues.notificationEnabled,
+              notificationCount: newValues.notificationCount || ev.notificationCount || 1,
               color: newValues.color,
               start: newValues.start,
               end: newValues.end,
@@ -2048,6 +2065,9 @@
               ev.note = newValues.note;
               ev.alarmEnabled = !!newValues.alarmEnabled;
               ev.alarmLeadMinutes = newValues.alarmLeadMinutes || 0;
+              if (newValues.reminderType !== undefined) ev.reminderType = newValues.reminderType;
+              ev.notificationEnabled = !!newValues.notificationEnabled;
+              ev.notificationCount = newValues.notificationCount || 1;
               ev.color = newValues.color;
               ev.start = newValues.start;
               ev.end = newValues.end;
@@ -2069,6 +2089,9 @@
                 note: newValues.note,
                 alarmEnabled: !!newValues.alarmEnabled,
                 alarmLeadMinutes: newValues.alarmLeadMinutes || 0,
+                reminderType: newValues.reminderType || ev.reminderType,
+                notificationEnabled: !!newValues.notificationEnabled,
+                notificationCount: newValues.notificationCount || ev.notificationCount || 1,
                 color: newValues.color,
                 start: newValues.start,
                 end: newValues.end,
@@ -2083,6 +2106,9 @@
             ev.note = newValues.note;
             ev.alarmEnabled = !!newValues.alarmEnabled;
             ev.alarmLeadMinutes = newValues.alarmLeadMinutes || 0;
+            if (newValues.reminderType !== undefined) ev.reminderType = newValues.reminderType;
+            ev.notificationEnabled = !!newValues.notificationEnabled;
+            ev.notificationCount = newValues.notificationCount || 1;
             ev.color = newValues.color;
             ev.repeatDays = newValues.repeatDays;
 
@@ -2339,6 +2365,9 @@
               note: ev.note || "",
               alarmEnabled: !!ev.alarmEnabled,
               alarmLeadMinutes: ev.alarmLeadMinutes || 0,
+              reminderType: ev.reminderType,
+              notificationEnabled: !!ev.notificationEnabled,
+              notificationCount: ev.notificationCount || 1,
               color: ev.color || "#0a84ff",
               dateStr: occDate,
               startTime: startTime,
@@ -2355,6 +2384,9 @@
             note: ev.note || "",
             alarmEnabled: !!ev.alarmEnabled,
             alarmLeadMinutes: ev.alarmLeadMinutes || 0,
+            reminderType: ev.reminderType,
+            notificationEnabled: !!ev.notificationEnabled,
+            notificationCount: ev.notificationCount || 1,
             color: ev.color || "#0a84ff",
             start: occStartStr,
             end: occEndStr,
@@ -2365,10 +2397,38 @@
         }
       }
 
+      function setReminderModeUI(mode, count) {
+        const isNotif = mode === "NOTIFICATION";
+        const noneEl = document.getElementById("ev-reminder-none");
+        const notifEl = document.getElementById("ev-reminder-notification");
+        const rowEl = document.getElementById("ev-notification-count-row");
+        const countEl = document.getElementById("ev-notification-count");
+        if (noneEl) noneEl.checked = !isNotif;
+        if (notifEl) notifEl.checked = isNotif;
+        if (rowEl) rowEl.style.display = isNotif ? "block" : "none";
+        if (countEl) countEl.value = String(Math.max(1, Math.min(20, parseInt(count || 1, 10) || 1)));
+      }
+
+      function onReminderModeChange() {
+        const notifEl = document.getElementById("ev-reminder-notification");
+        const rowEl = document.getElementById("ev-notification-count-row");
+        if (rowEl) rowEl.style.display = (notifEl && notifEl.checked) ? "block" : "none";
+      }
+
       function readAlarmSettings() {
+        const notifEl = document.getElementById("ev-reminder-notification");
+        const countEl = document.getElementById("ev-notification-count");
+        const isNotif = !!(notifEl && notifEl.checked);
+        const count = Math.max(1, Math.min(20, parseInt((countEl && countEl.value) || "1", 10) || 1));
+        // Preserve Android alarm fields if editing an existing event that already has them
+        const base = originalEditingEvent || {};
+        const preservedAlarm = base.alarmEnabled === true && String(base.reminderType || "").toUpperCase() === "ALARM";
         return {
-          alarmEnabled: document.getElementById("ev-alarm-enabled").checked,
-          alarmLeadMinutes: 0
+          alarmEnabled: base.alarmEnabled === true,
+          alarmLeadMinutes: base.alarmLeadMinutes || 0,
+          notificationEnabled: isNotif,
+          notificationCount: count,
+          reminderType: isNotif ? "NOTIFICATION" : (preservedAlarm ? "ALARM" : "NONE")
         };
       }
 
@@ -2524,7 +2584,8 @@
           const origOccurrenceEndDate = originalEditingOccurrenceEndDate || originalEditingOccurrenceDate;
 
           const hasChanged = 
-            alarmSettings.alarmEnabled !== !!originalEditingEvent.alarmEnabled ||
+            alarmSettings.notificationEnabled !== (originalEditingEvent.notificationEnabled === true || String(originalEditingEvent.reminderType || "").toUpperCase() === "NOTIFICATION") ||
+            alarmSettings.notificationCount !== (originalEditingEvent.notificationCount || 1) ||
             title !== originalEditingEvent.title ||
             (note || "") !== (originalEditingEvent.note || "") ||
             (color || "#0a84ff") !== (originalEditingEvent.color || "#0a84ff") ||
